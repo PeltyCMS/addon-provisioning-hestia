@@ -209,6 +209,37 @@ impl ProvisioningModule for Hestia {
         svc: &'a ServiceCtx,
         token: &'a str,
     ) -> BoxFuture<'a, ProvisionResult<Option<String>>> {
-        Box::pin(async move { Ok(pelty_provisioning::sso::template_url(server, svc, token)) })
+        Box::pin(async move {
+            if let Some(u) = pelty_provisioning::sso::template_url(server, svc, token) {
+                return Ok(Some(u));
+            }
+            let user = svc
+                .remote_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .or_else(|| {
+                    svc.module_data
+                        .get("username")
+                        .and_then(Value::as_str)
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                })
+                .ok_or_else(|| ProvisionError::Config("panel user not linked".into()))?;
+            if let Some(u) = pelty_provisioning::sso::paymenter_plugin_url(
+                server,
+                "application/json",
+                "user",
+                user,
+            )
+            .await?
+            {
+                return Ok(Some(u));
+            }
+            Ok(Some(format!(
+                "{}/login/",
+                server.base_url.trim_end_matches('/')
+            )))
+        })
     }
 }
